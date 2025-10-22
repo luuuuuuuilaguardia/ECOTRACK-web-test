@@ -44,9 +44,29 @@ const Header = ({ sidebarOpen, setSidebarOpen }) => {
     };
   }, []);
 
-  const handleLogout = () => {
-    localStorage.removeItem("token");
-    window.location.href = "/login";
+  const handleLogout = async () => {
+    try {
+      // Call backend logout endpoint to log the logout event
+      const token = localStorage.getItem("token");
+      console.log("Header logout - token exists:", !!token);
+      
+      if (token) {
+        console.log("Header calling logout API endpoint...");
+        const response = await axios.post(`${BASE_URL}/api/auth/admin/logout`, {}, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        });
+        console.log("Header logout API response:", response.data);
+      }
+    } catch (error) {
+      console.error("Header logout API call failed:", error);
+      // Continue with logout even if API call fails
+    } finally {
+      localStorage.removeItem("token");
+      localStorage.removeItem("adminInfo");
+      window.location.href = "/login";
+    }
   };
 
   const toggleDropdown = () => {

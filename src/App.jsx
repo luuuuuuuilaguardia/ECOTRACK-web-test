@@ -1,5 +1,7 @@
 import { useState, useEffect } from "react";
 import { Routes, Route, Navigate, useLocation } from "react-router-dom";
+import axios from "axios";
+import { BASE_URL } from "./config";
 import { Sidebar, Header } from "./components/Export";
 import {
   Dashboard,
@@ -32,14 +34,32 @@ const AdminLayout = ({ children }) => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [showLogoutModal, setShowLogoutModal] = useState(false);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     setLogoutLoading(true);
-    setTimeout(() => {
+    try {
+      // Call backend logout endpoint to log the logout event
+      const token = localStorage.getItem("token");
+      console.log("Frontend logout - token exists:", !!token);
+      
+      if (token) {
+        console.log("Calling logout API endpoint...");
+        const response = await axios.post(`${BASE_URL}/api/auth/admin/logout`, {}, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        });
+        console.log("Logout API response:", response.data);
+      }
+    } catch (error) {
+      console.error("Logout API call failed:", error);
+      // Continue with logout even if API call fails
+    } finally {
       localStorage.removeItem("token");
+      localStorage.removeItem("adminInfo");
       setLogoutLoading(false);
       setShowLogoutModal(false);
       window.location.href = "/login";
-    }, 1200);
+    }
   };
 
   return (
