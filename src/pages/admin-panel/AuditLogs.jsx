@@ -47,12 +47,13 @@ const ActionBadge = ({ action }) => {
 };
 
 // Reusable FilterSelect component matching Users component style
-const FilterSelect = ({ value, onChange, options, placeholder, className = "" }) => (
+const FilterSelect = ({ value, onChange, options, placeholder, className = "", ...props }) => (
   <div className={`relative ${className}`}>
     <select
       className="p-2 border bg-white border-gray-300 rounded-md shadow-sm appearance-none pr-8 focus:outline-none focus:ring-2 focus:ring-green-500 w-full"
       value={value}
       onChange={(e) => onChange(e.target.value)}
+      {...props}
     >
       <option value="">{placeholder}</option>
       {options.map(opt => (
@@ -67,6 +68,7 @@ const FilterSelect = ({ value, onChange, options, placeholder, className = "" })
 
 const AuditLogs = () => {
   const [logs, setLogs] = useState([]);
+  const [adminEmails, setAdminEmails] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -86,10 +88,23 @@ const AuditLogs = () => {
       setIsLoading(true);
       setError(null);
       try {
-        const res = await axios.get(`${BASE_URL}/api/audit-logs`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        setLogs(res.data);
+        const headers = { Authorization: `Bearer ${token}` };
+        const logsRes = await axios.get(`${BASE_URL}/api/audit-logs`, { headers });
+
+        setLogs(logsRes.data);
+
+        try {
+          const adminsRes = await axios.get(`${BASE_URL}/api/auth/admin/all`, { headers });
+          setAdminEmails(
+            (adminsRes.data || [])
+              .map((admin) => admin?.email)
+              .filter(Boolean)
+              .sort((a, b) => a.localeCompare(b))
+          );
+        } catch (adminErr) {
+          console.warn("Failed to fetch admin list for user filter:", adminErr);
+          setAdminEmails([]);
+        }
       } catch (err) {
         console.error("Failed to fetch audit logs:", err);
         setError("Failed to load audit logs. You may not have permission to view this page.");
@@ -101,7 +116,7 @@ const AuditLogs = () => {
   }, [token]);
 
   // Memoize filtered logs and derived data for performance
-  const { filteredLogs, actionTypes, uniqueUsers, stats } = useMemo(() => {
+  const { filteredLogs, actionTypes, uniqueUsers, filterUsers, stats } = useMemo(() => {
     const filtered = logs.filter(log => {
         const actorEmail = log.actor?.email?.toLowerCase() || "";
         const details = log.details?.toLowerCase() || "";
@@ -120,12 +135,19 @@ const AuditLogs = () => {
 
     const types = [...new Set(logs.map(log => log.action))].sort();
     const users = [...new Set(logs.map(log => log.actor?.email || 'Unknown Actor'))].sort();
+    const allFilterUsers = [...new Set([...users, ...adminEmails])].sort((a, b) => a.localeCompare(b));
     
     const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
     const logsLast24h = logs.filter(log => new Date(log.createdAt) > twentyFourHoursAgo).length;
 
-    return { filteredLogs: filtered, actionTypes: types, uniqueUsers: users, stats: { logsLast24h } };
-  }, [logs, searchTerm, selectedAction, selectedUser, dateRange]);
+    return {
+      filteredLogs: filtered,
+      actionTypes: types,
+      uniqueUsers: users,
+      filterUsers: allFilterUsers,
+      stats: { logsLast24h },
+    };
+  }, [logs, adminEmails, searchTerm, selectedAction, selectedUser, dateRange]);
 
   // Prepare options for filter selects
   const actionOptions = actionTypes.map(action => ({
@@ -133,7 +155,7 @@ const AuditLogs = () => {
     label: formatLabel(action)
   }));
 
-  const userOptions = uniqueUsers.map(user => ({
+  const userOptions = filterUsers.map(user => ({
     value: user,
     label: user
   }));

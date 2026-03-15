@@ -36,7 +36,23 @@ export default function AdminManagement() {
     const searched = filteredByStatus.filter((admin) =>
       `${admin.name} ${admin.email}`.toLowerCase().includes(search.toLowerCase())
     );
-    setFiltered(searched);
+
+    // Always place superadmin accounts at the top while preserving the original order of other rows.
+    const sorted = searched
+      .map((admin, index) => ({ admin, index }))
+      .sort((a, b) => {
+        const aIsSuperadmin = a.admin.role === "superadmin";
+        const bIsSuperadmin = b.admin.role === "superadmin";
+
+        if (aIsSuperadmin !== bIsSuperadmin) {
+          return aIsSuperadmin ? -1 : 1;
+        }
+
+        return a.index - b.index;
+      })
+      .map(({ admin }) => admin);
+
+    setFiltered(sorted);
   }, [activeTab, search, admins]);
 
   // Auto-hide messages after 5 seconds
