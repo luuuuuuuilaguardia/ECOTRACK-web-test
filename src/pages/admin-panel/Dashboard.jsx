@@ -23,7 +23,7 @@ const Dashboard = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [dashboardScreenshot, setDashboardScreenshot] = useState(null);
   const [isCapturingScreenshot, setIsCapturingScreenshot] = useState(false);
-  
+
   // User Statistics from the proper endpoint
   const [userStats, setUserStats] = useState({
     totalUsers: 0,
@@ -79,6 +79,7 @@ const Dashboard = () => {
 
   // --- Refs ---
   const dashboardRef = useRef(null);
+  const dashboardVisualRef = useRef(null);
   const exportModalRef = useRef(null);
   const dashboardHeaderRef = useRef(null);
 
@@ -128,79 +129,111 @@ const Dashboard = () => {
     return new Date(dateString).toLocaleDateString();
   };
 
-const updatePreview = async () => {
-  if (exportType === "pdf") {
-    // Generate PDF preview
-    if (dashboardRef.current) {
-      try {
-        const canvas = await html2canvas(dashboardRef.current, {
-          scale: 2,
-          useCORS: true,
-          allowTaint: false,
-          backgroundColor: "#FFFFFF",
-          scrollX: 0,
-          scrollY: 0,
-          onclone: (clonedDoc) => {
-            const allElements = clonedDoc.querySelectorAll("*");
-            allElements.forEach((el) => {
-              const computed = window.getComputedStyle(el);
-              if (computed.backgroundColor.includes("oklch")) el.style.backgroundColor = "#FFFFFF";
-              if (computed.color.includes("oklch")) el.style.color = "#000000";
-              if (computed.borderColor.includes("oklch")) el.style.borderColor = "#d1d5db";
-              el.style.transform = "none";
-              el.style.animation = "none";
-              el.style.transition = "none";
-            });
-            
-            // Hide the entire dashboard header (which contains both the title and export buttons)
-            clonedDoc.querySelectorAll(".dashboard-header-for-pdf").forEach(el => {
-              el.style.display = "none";
-            });
+  const updatePreview = async () => {
+    if (exportType === "pdf") {
+      // Generate PDF preview
+      const captureTarget = dashboardVisualRef.current || dashboardRef.current;
 
-            // Simple fix: Force charts to have consistent height
-            const chartContainers = clonedDoc.querySelectorAll('.chart-container-for-pdf');
-            chartContainers.forEach(container => {
-              // Find all chart divs and force them to have consistent height
-              const chartDivs = container.querySelectorAll('div');
-              chartDivs.forEach(div => {
-                const classList = div.className || '';
-                if (classList.includes('h-[400px]') || classList.includes('h-[300px]')) {
-                  div.style.height = '350px';
-                  div.style.minHeight = '350px';
-                }
+      if (captureTarget) {
+        try {
+          // Ensure web fonts are fully loaded before capture (Chrome can snapshot too early)
+          if (document.fonts?.ready) {
+            await document.fonts.ready;
+          }
+
+          // Snapshot current chart dimensions and re-apply them in the cloned DOM.
+          // This avoids 0x0 responsive containers seen in Chrome html2canvas clones.
+          const responsiveChartSizes = Array.from(
+            captureTarget.querySelectorAll('.recharts-responsive-container')
+          ).map((el) => {
+            const rect = el.getBoundingClientRect();
+            return {
+              width: Math.round(rect.width),
+              height: Math.round(rect.height),
+            };
+          });
+
+          // Longer delay for Brave/Chromium variants that need extra time for SVG layout
+          await new Promise(resolve => setTimeout(resolve, 500));
+
+          const canvas = await html2canvas(captureTarget, {
+            scale: Math.max(2, window.devicePixelRatio || 1),
+            useCORS: true,
+            allowTaint: false,
+            foreignObjectRendering: false, // consistent cross-browser canvas path
+            backgroundColor: "#FFFFFF",
+            scrollX: 0,
+            scrollY: 0,
+            width: captureTarget.scrollWidth,
+            height: captureTarget.scrollHeight,
+            onclone: (clonedDoc) => {
+              const allElements = clonedDoc.querySelectorAll("*");
+              allElements.forEach((el) => {
+                const computed = window.getComputedStyle(el);
+                if (computed.backgroundColor.includes("oklch")) el.style.backgroundColor = "#FFFFFF";
+                if (computed.color.includes("oklch")) el.style.color = "#000000";
+                if (computed.borderColor.includes("oklch")) el.style.borderColor = "#d1d5db";
+                el.style.transform = "none";
+                el.style.animation = "none";
+                el.style.transition = "none";
               });
 
-              // Force ResponsiveContainer to have consistent height
-              const responsiveContainers = container.querySelectorAll('.recharts-responsive-container');
-              responsiveContainers.forEach(respContainer => {
-                respContainer.style.height = '350px';
-                respContainer.style.minHeight = '350px';
+              // Hide the entire dashboard header (which contains both the title and export buttons)
+              clonedDoc.querySelectorAll(".dashboard-header-for-pdf").forEach(el => {
+                el.style.display = "none";
               });
-            });
-          },
-          ignoreElements: (el) => el.closest('.export-modal-container') !== null || el.closest('.custom-devices-table') !== null,
-        });
-        
-        // Create a new canvas with border
-        const borderedCanvas = document.createElement('canvas');
-        borderedCanvas.width = canvas.width + 20; // Add space for border
-        borderedCanvas.height = canvas.height + 20;
-        const ctx = borderedCanvas.getContext('2d');
-        
-        // Add white background
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, borderedCanvas.width, borderedCanvas.height);
-        
-        // Draw the original screenshot inside the border
-        ctx.drawImage(canvas, 10, 10);
-        
-        setDashboardScreenshot(borderedCanvas.toDataURL("image/jpeg", 0.95));
-      } catch (error) {
-        console.error("Failed to capture preview:", error);
+
+              // Lock recharts-responsive-container to its actual pixel size (guard > 0
+              // because absolutely-positioned children can return 0 in the cloned layout)
+              clonedDoc.querySelectorAll('.recharts-responsive-container').forEach((rc, index) => {
+                const fallbackW = rc.offsetWidth;
+                const fallbackH = rc.offsetHeight;
+                const fromLiveDom = responsiveChartSizes[index] || {};
+                const w = fromLiveDom.width || fallbackW;
+                const h = fromLiveDom.height || fallbackH;
+                if (w > 0) rc.style.width = w + 'px';
+                if (h > 0) rc.style.height = h + 'px';
+                if (h > 0) rc.style.minHeight = h + 'px';
+                rc.style.overflow = 'hidden';
+              });
+
+
+              // Lock chart card wrappers so pie chart labels don't bleed outside
+              clonedDoc.querySelectorAll('.chart-container-for-pdf > div').forEach(card => {
+                card.style.overflow = 'hidden';
+              });
+
+              // The pie chart container has mt-12 (48px top margin) + height="110%" which
+              // causes it to overflow its card. Zero out the margin and fix the height.
+              clonedDoc.querySelectorAll('.pdf-pie-wrapper').forEach(el => {
+                el.style.marginTop = '0';
+                el.style.height = '280px';
+                el.style.overflow = 'hidden';
+              });
+            },
+            ignoreElements: (el) => el.closest('.export-modal-container') !== null || el.closest('.custom-devices-table') !== null,
+          });
+
+          // Create a new canvas with border
+          const borderedCanvas = document.createElement('canvas');
+          borderedCanvas.width = canvas.width + 20;
+          borderedCanvas.height = canvas.height + 20;
+          const ctx = borderedCanvas.getContext('2d');
+
+          // Add white background
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, borderedCanvas.width, borderedCanvas.height);
+
+          // Draw the original screenshot inside the border
+          ctx.drawImage(canvas, 10, 10);
+
+          setDashboardScreenshot(borderedCanvas.toDataURL("image/jpeg", 0.95));
+        } catch (error) {
+          console.error("Failed to capture preview:", error);
+        }
       }
     }
-  }
-};
+  };
   const fetchAISummary = async () => {
     try {
       setSummaryError(null);
@@ -233,10 +266,10 @@ const updatePreview = async () => {
       const res = await axios.get(`${BASE_URL}/api/users/statistics`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      
+
       const stats = res.data;
       setUserStats(stats);
-      
+
       setPrevUserStats({
         totalUsers: Math.max(stats.totalUsers - Math.floor(stats.totalUsers * 0.1), 1),
         verifiedUsers: Math.max(stats.verifiedUsers - Math.floor(stats.verifiedUsers * 0.05), 1)
@@ -307,9 +340,9 @@ const updatePreview = async () => {
       );
 
       if (othersTotal > 0 || rawData.some((item) => item.name.toLowerCase() === "unknown")) {
-        finalTopFive.push({ name: "Other Devices", value: othersTotal }); 
+        finalTopFive.push({ name: "Other Devices", value: othersTotal });
       }
-      
+
       setDeviceData(finalTopFive);
       setOtherDevicesList(othersList);
       // Save full list for breakdown rendering (normalize unknown label)
@@ -328,7 +361,7 @@ const updatePreview = async () => {
       const token = localStorage.getItem("token");
       const res = await axios.get(`${BASE_URL}/api/users`, {
         headers: { Authorization: `Bearer ${token}` },
-        params: { 
+        params: {
           limit: 1000,
           filterTab: 'all', // Get all users regardless of verification status
           page: 1 // Start from first page
@@ -349,7 +382,7 @@ const updatePreview = async () => {
     setFileName(`dashboard_export_${currentDate}`);
     setExportError(null);
     setExportProgress(0);
-    
+
     // Set default configuration
     setExportConfig(prev => ({
       ...prev,
@@ -363,9 +396,8 @@ const updatePreview = async () => {
   const performExport = async () => {
     try {
       setExportError(null);
-      setShowExportModal(false);
-  
       if (exportType === "csv") {
+        setShowExportModal(false);
         exportCSV();
       } else if (exportType === "pdf") {
         setIsExportingPDF(true);
@@ -373,17 +405,19 @@ const updatePreview = async () => {
           await fetchAISummary();
         }
         await exportPDF();
+        setShowExportModal(false);
       }
     } catch (error) {
       console.error("Export failed:", error);
       setExportError(`Export failed: ${error.message}`);
+      setShowExportModal(false);
     } finally {
       setIsExportingPDF(false);
     }
   };
-  
+
   const exportCSV = () => {
-    const dateRange = exportConfig.dateFrom && exportConfig.dateTo 
+    const dateRange = exportConfig.dateFrom && exportConfig.dateTo
       ? `Date Range: ${formatDate(exportConfig.dateFrom)} to ${formatDate(exportConfig.dateTo)}`
       : `Generated on: ${new Date().toLocaleDateString()}`;
 
@@ -434,279 +468,280 @@ const updatePreview = async () => {
     document.body.removeChild(link);
   };
 
-const exportPDF = async () => {
-  try {
-    setExportProgress(5);
-    const doc = new jsPDF("p", "mm", "a4");
-    const pageWidth = doc.internal.pageSize.getWidth();
-    const pageHeight = doc.internal.pageSize.getHeight();
+  const exportPDF = async () => {
+    try {
+      setExportProgress(5);
+      const doc = new jsPDF("p", "mm", "a4");
+      const pageWidth = doc.internal.pageSize.getWidth();
+      const pageHeight = doc.internal.pageSize.getHeight();
 
-    // Page 1 - Title and configuration
-    doc.setFontSize(20);
-    const titleWidth = doc.getStringUnitWidth(exportConfig.title) * doc.internal.getFontSize() / doc.internal.scaleFactor;
-    doc.text(exportConfig.title, (pageWidth - titleWidth) / 2, 15);
+      // Page 1 - Title and configuration
+      doc.setFontSize(20);
+      const titleWidth = doc.getStringUnitWidth(exportConfig.title) * doc.internal.getFontSize() / doc.internal.scaleFactor;
+      doc.text(exportConfig.title, (pageWidth - titleWidth) / 2, 15);
 
-    const dateText = exportConfig.dateFrom && exportConfig.dateTo 
-      ? `Date Range: ${formatDate(exportConfig.dateFrom)} to ${formatDate(exportConfig.dateTo)}`
-      : `Generated on: ${new Date().toLocaleDateString()}`;
-    
-    doc.setFontSize(12);
-    const dateWidth = doc.getStringUnitWidth(dateText) * doc.internal.getFontSize() / doc.internal.scaleFactor;
-    doc.text(dateText, (pageWidth - dateWidth) / 2, 25);
+      const dateText = exportConfig.dateFrom && exportConfig.dateTo
+        ? `Date Range: ${formatDate(exportConfig.dateFrom)} to ${formatDate(exportConfig.dateTo)}`
+        : `Generated on: ${new Date().toLocaleDateString()}`;
 
-    setExportProgress(10);
-
-    const contentWidth = pageWidth - 20;
-
-    // Add dashboard screenshot
-   if (dashboardScreenshot) {
-      doc.setFontSize(16);
-      doc.text(exportConfig.header || "Dashboard Visual Overview", 14, 40);
-      
-      // Add description below the header with proper text wrapping and page break handling
       doc.setFontSize(12);
-      const descriptionText = exportConfig.description || "User Statistics Summary";
-      const descriptionLines = doc.splitTextToSize(descriptionText, contentWidth - 20); // More margin for better readability
-      const descriptionLineHeight = 6; // Increased line height for better readability
-      const descriptionStartY = 50;
-      const maxDescriptionHeight = 40; // Maximum height for description before forcing new page
-      
-      let currentDescY = descriptionStartY;
-      let descriptionFitsOnPage = true;
-      
-      // Check if description fits on current page
-      const requiredHeight = descriptionLines.length * descriptionLineHeight;
-      if (currentDescY + requiredHeight > pageHeight - 20) {
-        descriptionFitsOnPage = false;
-      }
-      
-      if (descriptionFitsOnPage) {
-        // Add description on current page
-        descriptionLines.forEach((line) => {
-          doc.text(line, 14, currentDescY);
-          currentDescY += descriptionLineHeight;
-        });
-      } else {
-        // Add new page for description if it doesn't fit
-        doc.addPage();
-        currentDescY = 20; // Start from top of new page
-        descriptionLines.forEach((line) => {
-          // Check if we need another page break
-          if (currentDescY > pageHeight - 20) {
-            doc.addPage();
-            currentDescY = 20;
-          }
-          doc.text(line, 14, currentDescY);
-          currentDescY += descriptionLineHeight;
-        });
-      }
-      
-      const img = new Image();
-      img.src = dashboardScreenshot;
-      
-      await new Promise((resolve) => {
-        img.onload = () => {
-          const ratio = contentWidth / img.width;
-          let targetWidth = contentWidth;
-          let targetHeight = img.height * ratio;
+      const dateWidth = doc.getStringUnitWidth(dateText) * doc.internal.getFontSize() / doc.internal.scaleFactor;
+      doc.text(dateText, (pageWidth - dateWidth) / 2, 25);
 
-          const imageY = currentDescY + 6;
-          const availableHeight = pageHeight - imageY - 20;
+      setExportProgress(10);
 
-          if (targetHeight > availableHeight) {
-            const scaleToFit = availableHeight / targetHeight;
-            targetWidth = targetWidth * scaleToFit;
-            targetHeight = targetHeight * scaleToFit;
-          }
+      const contentWidth = pageWidth - 20;
 
-          doc.addImage(dashboardScreenshot, "JPEG", 10, imageY, targetWidth, targetHeight);
+      // Add dashboard screenshot
+      if (dashboardScreenshot) {
+        doc.setFontSize(16);
+        doc.text(exportConfig.header || "Dashboard Visual Overview", 14, 40);
 
-          // Optionally include AI summary on a dedicated page (max 2 pages)
-          if (isAISummaryEnabled && aiSummary) {
-            addAISummary(doc, contentWidth, pageHeight);
-          }
+        // Add description below the header with proper text wrapping and page break handling
+        doc.setFontSize(12);
+        const descriptionText = exportConfig.description || "User Statistics Summary";
+        const descriptionLines = doc.splitTextToSize(descriptionText, contentWidth - 20); // More margin for better readability
+        const descriptionLineHeight = 6; // Increased line height for better readability
+        const descriptionStartY = 50;
+        const maxDescriptionHeight = 40; // Maximum height for description before forcing new page
 
-          // Place statistics table on a new page for consistent layout
+        let currentDescY = descriptionStartY;
+        let descriptionFitsOnPage = true;
+
+        // Check if description fits on current page
+        const requiredHeight = descriptionLines.length * descriptionLineHeight;
+        if (currentDescY + requiredHeight > pageHeight - 20) {
+          descriptionFitsOnPage = false;
+        }
+
+        if (descriptionFitsOnPage) {
+          // Add description on current page
+          descriptionLines.forEach((line) => {
+            doc.text(line, 14, currentDescY);
+            currentDescY += descriptionLineHeight;
+          });
+        } else {
+          // Add new page for description if it doesn't fit
           doc.addPage();
-          addStatisticsTable(doc, 20, contentWidth);
+          currentDescY = 20; // Start from top of new page
+          descriptionLines.forEach((line) => {
+            // Check if we need another page break
+            if (currentDescY > pageHeight - 20) {
+              doc.addPage();
+              currentDescY = 20;
+            }
+            doc.text(line, 14, currentDescY);
+            currentDescY += descriptionLineHeight;
+          });
+        }
 
-          // Device distribution breakdown table
-          if (fullDeviceList && fullDeviceList.length) {
+        const img = new Image();
+        img.src = dashboardScreenshot;
+
+        await new Promise((resolve) => {
+          img.onerror = () => resolve(); // always resolve so doc.save() is reached
+          img.onload = () => {
+            const ratio = contentWidth / img.width;
+            let targetWidth = contentWidth;
+            let targetHeight = img.height * ratio;
+
+            const imageY = currentDescY + 6;
+            const availableHeight = pageHeight - imageY - 20;
+
+            if (targetHeight > availableHeight) {
+              const scaleToFit = availableHeight / targetHeight;
+              targetWidth = targetWidth * scaleToFit;
+              targetHeight = targetHeight * scaleToFit;
+            }
+
+            doc.addImage(dashboardScreenshot, "JPEG", 10, imageY, targetWidth, targetHeight);
+
+            // Optionally include AI summary on a dedicated page (max 2 pages)
+            if (isAISummaryEnabled && aiSummary) {
+              addAISummary(doc, contentWidth, pageHeight);
+            }
+
+            // Place statistics table on a new page for consistent layout
             doc.addPage();
-            doc.setFontSize(16);
-            doc.text("Device Distribution Breakdown", 14, 20);
-            const deviceRows = fullDeviceList.map(d => [d.name, String(d.value)]);
-            autoTable(doc, {
-              head: [["Appliance", "Count"]],
-              body: deviceRows,
-              startY: 28,
-              styles: {
-                fontSize: 9,
-                cellPadding: 2,
-                lineColor: [200, 200, 200],
-                lineWidth: 0.1,
-              },
-              headStyles: {
-                fillColor: [34, 197, 94],
-                textColor: 255,
-                fontSize: 10,
-                cellPadding: 2,
-              },
-              alternateRowStyles: {
-                fillColor: [248, 250, 252],
-              },
-              margin: { left: 10, right: 10 },
-              tableWidth: contentWidth,
-              columnStyles: {
-                0: { cellWidth: contentWidth * 0.7 },
-                1: { cellWidth: contentWidth * 0.3 },
-              },
-            });
-          }
-          resolve();
+            addStatisticsTable(doc, 20, contentWidth);
+
+            // Device distribution breakdown table
+            if (fullDeviceList && fullDeviceList.length) {
+              doc.addPage();
+              doc.setFontSize(16);
+              doc.text("Device Distribution Breakdown", 14, 20);
+              const deviceRows = fullDeviceList.map(d => [d.name, String(d.value)]);
+              autoTable(doc, {
+                head: [["Appliance", "Count"]],
+                body: deviceRows,
+                startY: 28,
+                styles: {
+                  fontSize: 9,
+                  cellPadding: 2,
+                  lineColor: [200, 200, 200],
+                  lineWidth: 0.1,
+                },
+                headStyles: {
+                  fillColor: [34, 197, 94],
+                  textColor: 255,
+                  fontSize: 10,
+                  cellPadding: 2,
+                },
+                alternateRowStyles: {
+                  fillColor: [248, 250, 252],
+                },
+                margin: { left: 10, right: 10 },
+                tableWidth: contentWidth,
+                columnStyles: {
+                  0: { cellWidth: contentWidth * 0.7 },
+                  1: { cellWidth: contentWidth * 0.3 },
+                },
+              });
+            }
+            resolve();
+          };
+        });
+      }
+
+      setExportProgress(60);
+
+      // Add user data table
+      if (allUsers && allUsers.length > 0) {
+        doc.addPage();
+        doc.setFontSize(16);
+        doc.text("Detailed User List", 14, 20);
+
+        const tableData = allUsers.map((u) => [
+          u._id?.substring(0, 8) || "N/A",
+          u.name || u.fullName || "N/A",
+          u.email?.length > 30 ? u.email.substring(0, 27) + "..." : u.email || "N/A",
+          u.accountNumber || "N/A",
+          u.verificationStatus || "N/A",
+          u.userRole || "N/A",
+        ]);
+
+        const userTableWidth = contentWidth;
+        const columnWidths = {
+          0: userTableWidth * 0.12,
+          1: userTableWidth * 0.20,
+          2: userTableWidth * 0.28,
+          3: userTableWidth * 0.15,
+          4: userTableWidth * 0.15,
+          5: userTableWidth * 0.10,
         };
-      });
+
+        let finalY = 25;
+
+        autoTable(doc, {
+          head: [["ID", "Name", "Email", "Account #", "Status", "Role"]],
+          body: tableData,
+          startY: 25,
+          styles: {
+            fontSize: 7,
+            cellPadding: 3,
+            lineColor: [200, 200, 200],
+            lineWidth: 0.1,
+          },
+          headStyles: {
+            fillColor: [34, 197, 94],
+            textColor: 255,
+            fontSize: 8,
+          },
+          alternateRowStyles: {
+            fillColor: [248, 250, 252],
+          },
+          columnStyles: columnWidths,
+          margin: { left: 10, right: 10 },
+          tableWidth: userTableWidth,
+          didDrawPage: function (data) {
+            if (data.cursor && data.cursor.y) {
+              finalY = data.cursor.y;
+            }
+          },
+        });
+
+        doc.setFontSize(10);
+        doc.text(`Total users: ${allUsers.length}`, 14, finalY + 10);
+      }
+
+      setExportProgress(100);
+      doc.save(`${fileName || 'dashboard_report'}.pdf`);
+    } catch (error) {
+      console.error("Detailed PDF export error:", error);
+      setExportError(`PDF Export Failed: ${error.message}`);
+      throw error;
     }
+  };
 
-    setExportProgress(60);
+  const addStatisticsTable = (doc, startY, contentWidth) => {
+    doc.setFontSize(16);
+    doc.text("User Statistics Summary", 14, startY);
 
-    // Add user data table
-    if (allUsers && allUsers.length > 0) {
-      doc.addPage();
-      doc.setFontSize(16);
-      doc.text("Detailed User List", 14, 20);
+    const statsData = [
+      ["Total Users", userStats.totalUsers.toString()],
+      ["Verified Users", userStats.verifiedUsers.toString()],
+      ["Auto Verified", userStats.autoVerified.toString()],
+      ["Manual Verified", userStats.manuallyVerified.toString()],
+      ["Pending Verification", userStats.pendingManual.toString()],
+      ["Unverified Users", userStats.unverified.toString()],
+      ["Rejected Users", userStats.rejected.toString()],
+      ["Basic Users", userStats.basicUsers.toString()],
+      ["News Posts", totalNews.toString()],
+    ];
 
-      const tableData = allUsers.map((u) => [
-        u._id?.substring(0, 8) || "N/A",
-        u.name || u.fullName || "N/A",
-        u.email?.length > 30 ? u.email.substring(0, 27) + "..." : u.email || "N/A",
-        u.accountNumber || "N/A",
-        u.verificationStatus || "N/A",
-        u.userRole || "N/A",
-      ]);
+    const firstColWidth = contentWidth * 0.7;
+    const secondColWidth = contentWidth * 0.3;
 
-      const userTableWidth = contentWidth;
-      const columnWidths = {
-        0: userTableWidth * 0.12,
-        1: userTableWidth * 0.20,
-        2: userTableWidth * 0.28,
-        3: userTableWidth * 0.15,
-        4: userTableWidth * 0.15,
-        5: userTableWidth * 0.10,
-      };
+    autoTable(doc, {
+      head: [["KPI", "Count"]],
+      body: statsData,
+      startY: startY + 10,
+      styles: {
+        fontSize: 9,
+        cellPadding: 2,
+        lineColor: [200, 200, 200],
+        lineWidth: 0.1,
+      },
+      headStyles: {
+        fillColor: [34, 197, 94],
+        textColor: 255,
+        fontSize: 10,
+        cellPadding: 2,
+      },
+      alternateRowStyles: {
+        fillColor: [248, 250, 252],
+      },
+      columnStyles: {
+        0: { cellWidth: firstColWidth },
+        1: { cellWidth: secondColWidth },
+      },
+      margin: { left: 10, right: 10 },
+      tableWidth: contentWidth,
+    });
+  };
 
-      let finalY = 25;
-      
-      autoTable(doc, {
-        head: [["ID", "Name", "Email", "Account #", "Status", "Role"]],
-        body: tableData,
-        startY: 25,
-        styles: {
-          fontSize: 7,
-          cellPadding: 3,
-          lineColor: [200, 200, 200],
-          lineWidth: 0.1,
-        },
-        headStyles: {
-          fillColor: [34, 197, 94],
-          textColor: 255,
-          fontSize: 8,
-        },
-        alternateRowStyles: {
-          fillColor: [248, 250, 252],
-        },
-        columnStyles: columnWidths,
-        margin: { left: 10, right: 10 },
-        tableWidth: userTableWidth,
-        didDrawPage: function(data) {
-          if (data.cursor && data.cursor.y) {
-            finalY = data.cursor.y;
-          }
-        },
-      });
-      
-      doc.setFontSize(10);
-      doc.text(`Total users: ${allUsers.length}`, 14, finalY + 10);
-    }
+  const addAISummary = (doc, contentWidth, pageHeight) => {
+    const approxLineHeight = 6;
+    const availablePerPage = pageHeight - 40;
+    const maxLinesPerPage = Math.max(1, Math.floor(availablePerPage / approxLineHeight));
+    const wrapped = doc.splitTextToSize(aiSummary, contentWidth - 6);
+    const cappedLines = wrapped.slice(0, maxLinesPerPage * 2);
 
-    setExportProgress(100);
-    doc.save(`${fileName || 'dashboard_report'}.pdf`);
-  } catch (error) {
-    console.error("Detailed PDF export error:", error);
-    setExportError(`PDF Export Failed: ${error.message}`);
-    throw error;
-  }
-};
+    doc.addPage();
+    doc.setFontSize(16);
+    doc.text("AI Summary", 14, 20);
 
-const addStatisticsTable = (doc, startY, contentWidth) => {
-  doc.setFontSize(16);
-  doc.text("User Statistics Summary", 14, startY);
-
-  const statsData = [
-    ["Total Users", userStats.totalUsers.toString()],
-    ["Verified Users", userStats.verifiedUsers.toString()],
-    ["Auto Verified", userStats.autoVerified.toString()],
-    ["Manual Verified", userStats.manuallyVerified.toString()],
-    ["Pending Verification", userStats.pendingManual.toString()],
-    ["Unverified Users", userStats.unverified.toString()],
-    ["Rejected Users", userStats.rejected.toString()],
-    ["Basic Users", userStats.basicUsers.toString()],
-    ["News Posts", totalNews.toString()],
-  ];
-
-  const firstColWidth = contentWidth * 0.7;
-  const secondColWidth = contentWidth * 0.3;
-
-  autoTable(doc, {
-    head: [["KPI", "Count"]],
-    body: statsData,
-    startY: startY + 10,
-    styles: {
-      fontSize: 9,
-      cellPadding: 2,
-      lineColor: [200, 200, 200],
-      lineWidth: 0.1,
-    },
-    headStyles: {
-      fillColor: [34, 197, 94],
-      textColor: 255,
-      fontSize: 10,
-      cellPadding: 2,
-    },
-    alternateRowStyles: {
-      fillColor: [248, 250, 252],
-    },
-    columnStyles: {
-      0: { cellWidth: firstColWidth },
-      1: { cellWidth: secondColWidth },
-    },
-    margin: { left: 10, right: 10 },
-    tableWidth: contentWidth,
-  });
-};
-
-const addAISummary = (doc, contentWidth, pageHeight) => {
-  const approxLineHeight = 6;
-  const availablePerPage = pageHeight - 40;
-  const maxLinesPerPage = Math.max(1, Math.floor(availablePerPage / approxLineHeight));
-  const wrapped = doc.splitTextToSize(aiSummary, contentWidth - 6);
-  const cappedLines = wrapped.slice(0, maxLinesPerPage * 2);
-
-  doc.addPage();
-  doc.setFontSize(16);
-  doc.text("AI Summary", 14, 20);
-
-  doc.setFontSize(11);
-  autoTable(doc, {
-    startY: 26,
-    theme: 'plain',
-    styles: { fontSize: 11, cellPadding: 3, lineWidth: 0 },
-    columnStyles: { 0: { cellWidth: contentWidth } },
-    body: [[cappedLines.join('\n')]],
-    margin: { left: 10, right: 10 },
-    tableWidth: contentWidth,
-  });
-};
+    doc.setFontSize(11);
+    autoTable(doc, {
+      startY: 26,
+      theme: 'plain',
+      styles: { fontSize: 11, cellPadding: 3, lineWidth: 0 },
+      columnStyles: { 0: { cellWidth: contentWidth } },
+      body: [[cappedLines.join('\n')]],
+      margin: { left: 10, right: 10 },
+      tableWidth: contentWidth,
+    });
+  };
   // --- Render ---
   return (
     <div ref={dashboardRef} className="bg-[#F5F5F5] p-6">
@@ -749,11 +784,12 @@ const addAISummary = (doc, contentWidth, pageHeight) => {
               <strong className="font-bold">Export Error!</strong>
               <span className="block sm:inline ml-2">{exportError}</span>
               <span className="absolute top-0 bottom-0 right-0 px-4 py-3 cursor-pointer" onClick={() => setExportError(null)}>
-                <svg className="fill-current h-6 w-6 text-red-500" role="button" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><title>Close</title><path d="M14.348 14.849a1.2 1.2 0 0 1-1.697 0L10 11.414l-2.651 2.651a1.2 1.2 0 1 1-1.697-1.697L8.586 10 5.935 7.349a1.2 1.2 0 1 1 1.697-1.697L10 8.586l-2.651 2.651a1.2 1.2 0 0 1-1.697-1.697L8.586 10 5.935 7.349a1.2 1.2 0 1 1 1.697-1.697L10 8.586l2.651-2.651a1.2 1.2 0 1 1 1.697 1.697L11.414 10l2.651 2.651a1.2 1.2 0 0 1 0 1.698z"/></svg>
+                <svg className="fill-current h-6 w-6 text-red-500" role="button" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><title>Close</title><path d="M14.348 14.849a1.2 1.2 0 0 1-1.697 0L10 11.414l-2.651 2.651a1.2 1.2 0 1 1-1.697-1.697L8.586 10 5.935 7.349a1.2 1.2 0 1 1 1.697-1.697L10 8.586l-2.651 2.651a1.2 1.2 0 0 1-1.697-1.697L8.586 10 5.935 7.349a1.2 1.2 0 1 1 1.697-1.697L10 8.586l2.651-2.651a1.2 1.2 0 1 1 1.697 1.697L11.414 10l2.651 2.651a1.2 1.2 0 0 1 0 1.698z" /></svg>
               </span>
             </div>
           )}
 
+          <div ref={dashboardVisualRef} className="dashboard-visual-for-pdf">
           {/* Enhanced Metrics Cards */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
             <div className="bg-white p-6 rounded-lg border border-gray-200 shadow-sm">
@@ -839,7 +875,7 @@ const addAISummary = (doc, contentWidth, pageHeight) => {
             </div>
             <div className="bg-white p-6 rounded-lg border w-full md:w-[35%] border-gray-200">
               <h4 className="text-xl font-semibold text-gray-700 mb-4 font-inter">Device Distribution</h4>
-              <div className="w-full h-[300px] flex items-center justify-center mt-12">
+              <div className="w-full h-[300px] flex items-center justify-center mt-12 pdf-pie-wrapper">
                 <ResponsiveContainer width="85%" height="110%">
                   <PieChart>
                     <Pie
@@ -885,7 +921,7 @@ const addAISummary = (doc, contentWidth, pageHeight) => {
                   </PieChart>
                 </ResponsiveContainer>
               </div>
-              
+
               {/* Custom Devices Table - Hidden from PDF exports */}
               {otherDevicesList && otherDevicesList.length > 0 && (
                 <div className="mt-6 custom-devices-table">
@@ -904,11 +940,11 @@ const addAISummary = (doc, contentWidth, pageHeight) => {
                       </thead>
                       <tbody className="bg-white divide-y divide-gray-200">
                         {fullDeviceList
-                          .filter(device => 
-                            device.name && 
+                          .filter(device =>
+                            device.name &&
                             device.name.toLowerCase() !== "unknown" &&
-                            !deviceData.slice(0, 5).some(topDevice => 
-                              topDevice.name === device.name || 
+                            !deviceData.slice(0, 5).some(topDevice =>
+                              topDevice.name === device.name ||
                               (topDevice.name === "Others" && device.name.toLowerCase() === "unknown")
                             )
                           )
@@ -926,11 +962,11 @@ const addAISummary = (doc, contentWidth, pageHeight) => {
                     </table>
                   </div>
                   <p className="text-xs text-gray-500 mt-2">
-                    Showing {fullDeviceList.filter(device => 
-                      device.name && 
+                    Showing {fullDeviceList.filter(device =>
+                      device.name &&
                       device.name.toLowerCase() !== "unknown" &&
-                      !deviceData.slice(0, 5).some(topDevice => 
-                        topDevice.name === device.name || 
+                      !deviceData.slice(0, 5).some(topDevice =>
+                        topDevice.name === device.name ||
                         (topDevice.name === "Others" && device.name.toLowerCase() === "unknown")
                       )
                     ).length} custom devices
@@ -939,8 +975,9 @@ const addAISummary = (doc, contentWidth, pageHeight) => {
               )}
             </div>
           </div>
-          
-           {/* Enhanced Export Modal */}
+          </div>
+
+          {/* Enhanced Export Modal */}
           {showExportModal && (
             <div
               ref={exportModalRef}
@@ -948,262 +985,262 @@ const addAISummary = (doc, contentWidth, pageHeight) => {
             >
               {exportType === "csv" ? (
                 // Simple CSV Modal
-                    <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl"> {/* Increased width */}
-              <div className="bg-green-600 py-3 px-6 rounded-t-lg">
-                <h3 className="text-lg font-semibold text-white">Export CSV</h3>
-              </div>
-              <div className="p-6">
-                <div className="space-y-4">
-                  {/* Configuration Section */}
-                  <div>
-                    <h4 className="text-sm font-semibold text-blue-600 uppercase tracking-wide mb-3">CONFIGURATION</h4>
-                    
-                    {/* Date Range - Now in one line */}
-                    <div className="flex gap-3 items-end mb-4">
-                      <div className="flex-1">
-                        <label className="block text-sm font-medium text-gray-700 mb-1">From Date</label>
+                <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl"> {/* Increased width */}
+                  <div className="bg-green-600 py-3 px-6 rounded-t-lg">
+                    <h3 className="text-lg font-semibold text-white">Export CSV</h3>
+                  </div>
+                  <div className="p-6">
+                    <div className="space-y-4">
+                      {/* Configuration Section */}
+                      <div>
+                        <h4 className="text-sm font-semibold text-blue-600 uppercase tracking-wide mb-3">CONFIGURATION</h4>
+
+                        {/* Date Range - Now in one line */}
+                        <div className="flex gap-3 items-end mb-4">
+                          <div className="flex-1">
+                            <label className="block text-sm font-medium text-gray-700 mb-1">From Date</label>
+                            <input
+                              type="date"
+                              value={exportConfig.dateFrom}
+                              onChange={(e) => setExportConfig(prev => ({ ...prev, dateFrom: e.target.value }))}
+                              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500 text-sm"
+                              placeholder="mm/dd/yyyy"
+                            />
+                          </div>
+                          <div className="px-2 pb-2">
+                            <span className="text-xs text-gray-500">to</span>
+                          </div>
+                          <div className="flex-1">
+                            <label className="block text-sm font-medium text-gray-700 mb-1">To Date</label>
+                            <input
+                              type="date"
+                              value={exportConfig.dateTo}
+                              onChange={(e) => setExportConfig(prev => ({ ...prev, dateTo: e.target.value }))}
+                              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500 text-sm"
+                              placeholder="mm/dd/yyyy"
+                            />
+                          </div>
+                        </div>
+
+                        {/* Title */}
+                        <div className="mb-4">
+                          <label className="block text-sm font-medium text-gray-700 mb-1">Title</label>
+                          <input
+                            type="text"
+                            value={exportConfig.title}
+                            onChange={(e) => setExportConfig(prev => ({ ...prev, title: e.target.value }))}
+                            className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500 text-sm"
+                            placeholder="Enter Title"
+                          />
+                        </div>
+
+                        {/* Header */}
+                        <div className="mb-4">
+                          <label className="block text-sm font-medium text-gray-700 mb-1">Header</label>
+                          <input
+                            type="text"
+                            value={exportConfig.header}
+                            onChange={(e) => setExportConfig(prev => ({ ...prev, header: e.target.value }))}
+                            className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500 text-sm"
+                            placeholder="Enter Header"
+                          />
+                        </div>
+
+                        {/* Description */}
+                        <div className="mb-4">
+                          <label className="block text-sm font-medium text-gray-700 mb-1">Description</label>
+                          <textarea
+                            value={exportConfig.description}
+                            onChange={(e) => setExportConfig(prev => ({ ...prev, description: e.target.value }))}
+                            className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500 text-sm"
+                            placeholder="Enter Description"
+                            rows={3}
+                          />
+                        </div>
+                      </div>
+
+                      {/* File Name */}
+                      <div className="mt-6">
+                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                          File Name
+                        </label>
                         <input
-                          type="date"
-                          value={exportConfig.dateFrom}
-                          onChange={(e) => setExportConfig(prev => ({ ...prev, dateFrom: e.target.value }))}
-                          className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500 text-sm"
-                          placeholder="mm/dd/yyyy"
+                          type="text"
+                          value={fileName}
+                          onChange={(e) => setFileName(e.target.value)}
+                          className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500"
+                          placeholder="Enter file name"
                         />
+                        <p className="text-xs text-gray-500 mt-1">
+                          File will be saved as: {fileName}.{exportType}
+                        </p>
                       </div>
-                      <div className="px-2 pb-2">
-                        <span className="text-xs text-gray-500">to</span>
-                      </div>
-                      <div className="flex-1">
-                        <label className="block text-sm font-medium text-gray-700 mb-1">To Date</label>
-                        <input
-                          type="date"
-                          value={exportConfig.dateTo}
-                          onChange={(e) => setExportConfig(prev => ({ ...prev, dateTo: e.target.value }))}
-                          className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500 text-sm"
-                          placeholder="mm/dd/yyyy"
-                        />
-                      </div>
+
+                      <p className="text-gray-700 mt-4">
+                        Export format: <strong>{exportType?.toUpperCase()}</strong>
+                      </p>
                     </div>
 
-                    {/* Title */}
-                    <div className="mb-4">
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Title</label>
-                      <input
-                        type="text"
-                        value={exportConfig.title}
-                        onChange={(e) => setExportConfig(prev => ({ ...prev, title: e.target.value }))}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500 text-sm"
-                        placeholder="Enter Title"
-                      />
-                    </div>
-
-                    {/* Header */}
-                    <div className="mb-4">
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Header</label>
-                      <input
-                        type="text"
-                        value={exportConfig.header}
-                        onChange={(e) => setExportConfig(prev => ({ ...prev, header: e.target.value }))}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500 text-sm"
-                        placeholder="Enter Header"
-                      />
-                    </div>
-
-                    {/* Description */}
-                    <div className="mb-4">
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Description</label>
-                      <textarea
-                        value={exportConfig.description}
-                        onChange={(e) => setExportConfig(prev => ({ ...prev, description: e.target.value }))}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500 text-sm"
-                        placeholder="Enter Description"
-                        rows={3}
-                      />
+                    {/* Action Buttons */}
+                    <div className="flex justify-end gap-2 mt-8 pt-4 border-t border-gray-200">
+                      <button
+                        onClick={() => setShowExportModal(false)}
+                        className="px-4 py-2 border rounded-md text-gray-700 hover:bg-gray-100 shadow-sm"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        onClick={performExport}
+                        className="px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700 shadow-sm"
+                      >
+                        Export
+                      </button>
                     </div>
                   </div>
-
-                  {/* File Name */}
-                  <div className="mt-6">
-                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                      File Name
-                    </label>
-                    <input
-                      type="text"
-                      value={fileName}
-                      onChange={(e) => setFileName(e.target.value)}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500"
-                      placeholder="Enter file name"
-                    />
-                    <p className="text-xs text-gray-500 mt-1">
-                      File will be saved as: {fileName}.{exportType}
-                    </p>
-                  </div>
-
-                  <p className="text-gray-700 mt-4">
-                    Export format: <strong>{exportType?.toUpperCase()}</strong>
-                  </p>
                 </div>
-
-                {/* Action Buttons */}
-                <div className="flex justify-end gap-2 mt-8 pt-4 border-t border-gray-200">
-                  <button
-                    onClick={() => setShowExportModal(false)}
-                    className="px-4 py-2 border rounded-md text-gray-700 hover:bg-gray-100 shadow-sm"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    onClick={performExport}
-                    className="px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700 shadow-sm"
-                  >
-                    Export
-                  </button>
-                </div>
-              </div>
-            </div>
-             ) : (
-                      // PDF Modal with Preview
-                    <div className="bg-white rounded-lg shadow-xl w-full max-w-6xl max-h-[90vh] overflow-hidden">
-                      <div className="bg-green-600 py-3 px-6">
+              ) : (
+                // PDF Modal with Preview
+                <div className="bg-white rounded-lg shadow-xl w-full max-w-6xl max-h-[90vh] overflow-hidden">
+                  <div className="bg-green-600 py-3 px-6">
                     <h3 className="text-lg font-semibold text-white">Export Dashboard Data</h3>
                   </div>
-                      <div className="flex">
-                        {/* Left Panel - Configuration */}
-                        <div className="w-1/3 border-r border-gray-200">
-                        <div className="p-6 overflow-y-auto max-h-[calc(90vh-60px)]">
-                          <div className="space-y-4">
-                            {/* Configuration Section */}
-                            <div>
-                              <h4 className="text-sm font-semibold text-blue-600 uppercase tracking-wide mb-3">CONFIGURATION</h4>
-                              
-                              {/* Date Range - Compact inline layout */}
-                              <div className="flex gap-2 items-center mb-4">
-                                <input
-                                  type="date"
-                                  value={exportConfig.dateFrom}
-                                  onChange={(e) => setExportConfig(prev => ({ ...prev, dateFrom: e.target.value }))}
-                                  className="flex-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500 text-sm"
-                                />
-                                <span className="text-xs text-gray-500">to</span>
-                                <input
-                                  type="date"
-                                  value={exportConfig.dateTo}
-                                  onChange={(e) => setExportConfig(prev => ({ ...prev, dateTo: e.target.value }))}
-                                  className="flex-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500 text-sm"
-                                />
-                              </div>
+                  <div className="flex">
+                    {/* Left Panel - Configuration */}
+                    <div className="w-1/3 border-r border-gray-200">
+                      <div className="p-6 overflow-y-auto max-h-[calc(90vh-60px)]">
+                        <div className="space-y-4">
+                          {/* Configuration Section */}
+                          <div>
+                            <h4 className="text-sm font-semibold text-blue-600 uppercase tracking-wide mb-3">CONFIGURATION</h4>
 
-                              {/* Title */}
-                              <div className="mb-4">
-                                <label className="block text-sm font-medium text-gray-700 mb-1">Title</label>
-                                <input
-                                  type="text"
-                                  value={exportConfig.title}
-                                  onChange={(e) => setExportConfig(prev => ({ ...prev, title: e.target.value }))}
-                                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500 text-sm"
-                                  placeholder="Enter Title"
-                                />
-                              </div>
-
-                              {/* Header */}
-                              <div className="mb-4">
-                                <label className="block text-sm font-medium text-gray-700 mb-1">Header</label>
-                                <input
-                                  type="text"
-                                  value={exportConfig.header}
-                                  onChange={(e) => setExportConfig(prev => ({ ...prev, header: e.target.value }))}
-                                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500 text-sm"
-                                  placeholder="Enter Header"
-                                />
-                              </div>
-
-                              {/* Description */}
-                              <div className="mb-4">
-                                <label className="block text-sm font-medium text-gray-700 mb-1">Description</label>
-                                <textarea
-                                  value={exportConfig.description}
-                                  onChange={(e) => setExportConfig(prev => ({ ...prev, description: e.target.value }))}
-                                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500 text-sm"
-                                  placeholder="Enter Description"
-                                  rows={3}
-                                />
-                              </div>
-
-                              {/* Include AI Summary - Position below description */}
-                              <div className="mb-4">
-                                <label className="flex items-center gap-2 text-sm">
-                                  <input
-                                    type="checkbox"
-                                    checked={isAISummaryEnabled}
-                                    onChange={(e) => {
-                                      setIsAISummaryEnabled(e.target.checked);
-                                      if (e.target.checked && !aiSummary && !isSummarizing) {
-                                        fetchAISummary();
-                                      }
-                                    }}
-                                    className="rounded border-gray-300 text-green-600 focus:ring-green-500"
-                                  />
-                                  <span className="text-gray-700"> Include Summary (AI Generated)</span>
-                                </label>
-                                {isSummarizing && (
-                                  <div className="text-xs text-gray-500 mt-1 ml-6">Generating summary...</div>
-                                )}
-                                {summaryError && (
-                                  <div className="text-xs text-red-500 mt-1 ml-6">
-                                    Failed to generate summary. 
-                                    <button onClick={fetchAISummary} className="underline ml-1">Retry</button>
-                                  </div>
-                                )}
-                              </div>
+                            {/* Date Range - Compact inline layout */}
+                            <div className="flex gap-2 items-center mb-4">
+                              <input
+                                type="date"
+                                value={exportConfig.dateFrom}
+                                onChange={(e) => setExportConfig(prev => ({ ...prev, dateFrom: e.target.value }))}
+                                className="flex-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500 text-sm"
+                              />
+                              <span className="text-xs text-gray-500">to</span>
+                              <input
+                                type="date"
+                                value={exportConfig.dateTo}
+                                onChange={(e) => setExportConfig(prev => ({ ...prev, dateTo: e.target.value }))}
+                                className="flex-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500 text-sm"
+                              />
                             </div>
 
-                            {/* File Name */}
-                            <div className="mt-6">
-                              <label className="block text-sm font-medium text-gray-700 mb-2">
-                                File Name
-                              </label>
+                            {/* Title */}
+                            <div className="mb-4">
+                              <label className="block text-sm font-medium text-gray-700 mb-1">Title</label>
                               <input
                                 type="text"
-                                value={fileName}
-                                onChange={(e) => setFileName(e.target.value)}
-                                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500"
-                                placeholder="Enter file name"
+                                value={exportConfig.title}
+                                onChange={(e) => setExportConfig(prev => ({ ...prev, title: e.target.value }))}
+                                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500 text-sm"
+                                placeholder="Enter Title"
                               />
-                              <p className="text-xs text-gray-500 mt-1">
-                                File will be saved as: {fileName}.{exportType}
-                              </p>
                             </div>
 
-                            <p className="text-gray-700 mt-4">
-                              Export format: <strong>{exportType?.toUpperCase()}</strong>
+                            {/* Header */}
+                            <div className="mb-4">
+                              <label className="block text-sm font-medium text-gray-700 mb-1">Header</label>
+                              <input
+                                type="text"
+                                value={exportConfig.header}
+                                onChange={(e) => setExportConfig(prev => ({ ...prev, header: e.target.value }))}
+                                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500 text-sm"
+                                placeholder="Enter Header"
+                              />
+                            </div>
+
+                            {/* Description */}
+                            <div className="mb-4">
+                              <label className="block text-sm font-medium text-gray-700 mb-1">Description</label>
+                              <textarea
+                                value={exportConfig.description}
+                                onChange={(e) => setExportConfig(prev => ({ ...prev, description: e.target.value }))}
+                                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500 text-sm"
+                                placeholder="Enter Description"
+                                rows={3}
+                              />
+                            </div>
+
+                            {/* Include AI Summary - Position below description */}
+                            <div className="mb-4">
+                              <label className="flex items-center gap-2 text-sm">
+                                <input
+                                  type="checkbox"
+                                  checked={isAISummaryEnabled}
+                                  onChange={(e) => {
+                                    setIsAISummaryEnabled(e.target.checked);
+                                    if (e.target.checked && !aiSummary && !isSummarizing) {
+                                      fetchAISummary();
+                                    }
+                                  }}
+                                  className="rounded border-gray-300 text-green-600 focus:ring-green-500"
+                                />
+                                <span className="text-gray-700"> Include Summary (AI Generated)</span>
+                              </label>
+                              {isSummarizing && (
+                                <div className="text-xs text-gray-500 mt-1 ml-6">Generating summary...</div>
+                              )}
+                              {summaryError && (
+                                <div className="text-xs text-red-500 mt-1 ml-6">
+                                  Failed to generate summary.
+                                  <button onClick={fetchAISummary} className="underline ml-1">Retry</button>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* File Name */}
+                          <div className="mt-6">
+                            <label className="block text-sm font-medium text-gray-700 mb-2">
+                              File Name
+                            </label>
+                            <input
+                              type="text"
+                              value={fileName}
+                              onChange={(e) => setFileName(e.target.value)}
+                              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500"
+                              placeholder="Enter file name"
+                            />
+                            <p className="text-xs text-gray-500 mt-1">
+                              File will be saved as: {fileName}.{exportType}
                             </p>
                           </div>
 
-                          {/* Action Buttons */}
-                          <div className="flex justify-end gap-2 mt-8 pt-4 border-t border-gray-200">
-                            <button
-                              onClick={() => setShowExportModal(false)}
-                              className="px-4 py-2 border rounded-md text-gray-700 hover:bg-gray-100 shadow-sm"
-                            >
-                              Cancel
-                            </button>
-                            <button
-                              onClick={performExport}
-                              className="px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700 shadow-sm"
-                              disabled={isExportingPDF}
-                            >
-                              {isExportingPDF ? (
-                                <div className="flex items-center">
-                                  <div className="animate-spin rounded-full h-5 w-5 border-t-2 border-b-2 border-white mr-2"></div>
-                                  Exporting... ({exportProgress}%)
-                                </div>
-                              ) : (
-                                "Export"
-                              )}
-                            </button>
-                          </div>
+                          <p className="text-gray-700 mt-4">
+                            Export format: <strong>{exportType?.toUpperCase()}</strong>
+                          </p>
+                        </div>
+
+                        {/* Action Buttons */}
+                        <div className="flex justify-end gap-2 mt-8 pt-4 border-t border-gray-200">
+                          <button
+                            onClick={() => setShowExportModal(false)}
+                            className="px-4 py-2 border rounded-md text-gray-700 hover:bg-gray-100 shadow-sm"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            onClick={performExport}
+                            className="px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700 shadow-sm"
+                            disabled={isExportingPDF}
+                          >
+                            {isExportingPDF ? (
+                              <div className="flex items-center">
+                                <div className="animate-spin rounded-full h-5 w-5 border-t-2 border-b-2 border-white mr-2"></div>
+                                Exporting... ({exportProgress}%)
+                              </div>
+                            ) : (
+                              "Export"
+                            )}
+                          </button>
                         </div>
                       </div>
+                    </div>
 
                     {/* Right Panel - Preview */}
                     <div className="flex-1">
@@ -1211,7 +1248,7 @@ const addAISummary = (doc, contentWidth, pageHeight) => {
                         <div className="mb-4">
                           <h5 className="text-sm font-medium text-gray-700">Preview</h5>
                         </div>
-                        
+
                         {/* Page 1 - Title and Dashboard Overview */}
                         <div className="bg-white border border-gray-300 shadow-lg mx-auto mb-6" style={{ width: '210mm', height: '297mm', padding: '20mm' }}>
                           <div className="h-full flex flex-col">
@@ -1221,7 +1258,7 @@ const addAISummary = (doc, contentWidth, pageHeight) => {
                                 {exportConfig.title || "Batelec I Nasugbu Dashboard Report"}
                               </h1>
                               <p className="text-sm text-gray-600">
-                                {exportConfig.dateFrom && exportConfig.dateTo 
+                                {exportConfig.dateFrom && exportConfig.dateTo
                                   ? `${formatDate(exportConfig.dateFrom)} to ${formatDate(exportConfig.dateTo)}`
                                   : `Generated on: ${new Date().toLocaleDateString()}`
                                 }
@@ -1236,13 +1273,13 @@ const addAISummary = (doc, contentWidth, pageHeight) => {
                               <p className="text-sm text-gray-700 leading-relaxed mb-4">
                                 {exportConfig.description}
                               </p>
-                              
+
                               {/* Dashboard Screenshot Preview */}
                               {dashboardScreenshot ? (
                                 <div className="mb-4" style={{ maxHeight: '120mm', overflow: 'hidden' }}>
-                                  <img 
-                                    src={dashboardScreenshot} 
-                                    alt="Dashboard Preview" 
+                                  <img
+                                    src={dashboardScreenshot}
+                                    alt="Dashboard Preview"
                                     style={{ objectFit: 'contain' }}
                                   />
                                 </div>
@@ -1285,7 +1322,7 @@ const addAISummary = (doc, contentWidth, pageHeight) => {
                                   </div>
                                 )}
                               </div>
-                              
+
                               {/* Page Number */}
                               <div className="text-center text-xs text-gray-500 mt-4">
                                 Page 2 of {Math.ceil(allUsers.length / 15) + 4}
@@ -1330,7 +1367,7 @@ const addAISummary = (doc, contentWidth, pageHeight) => {
                                 </table>
                               </div>
                             </div>
-                            
+
                             {/* Page Number */}
                             <div className="text-center text-xs text-gray-500 mt-4">
                               Page {isAISummaryEnabled ? 3 : 2} of {isAISummaryEnabled ? Math.ceil(allUsers.length / 15) + 4 : Math.ceil(allUsers.length / 15) + 3}
@@ -1364,7 +1401,7 @@ const addAISummary = (doc, contentWidth, pageHeight) => {
                                 </table>
                               </div>
                             </div>
-                            
+
                             {/* Page Number */}
                             <div className="text-center text-xs text-gray-500 mt-4">
                               Page {isAISummaryEnabled ? 4 : 3} of {isAISummaryEnabled ? Math.ceil(allUsers.length / 15) + 4 : Math.ceil(allUsers.length / 15) + 3}
@@ -1372,16 +1409,16 @@ const addAISummary = (doc, contentWidth, pageHeight) => {
                           </div>
                         </div>
                       </div>
-                     </div>
                     </div>
                   </div>
-                )}
-              </div>
-            )}
-          </>
-        )}
-      </div>
-    );
-  };
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+};
 
-  export default Dashboard;
+export default Dashboard;
