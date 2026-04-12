@@ -978,39 +978,61 @@ const AccountLinkingModal = ({ 
   loading,
   batelecAccounts}) => {
   const [selectedAccount, setSelectedAccount] = useState('');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedBarangay, setSelectedBarangay] = useState('');
   const [adminNotes, setAdminNotes] = useState('');
   const [filteredAccounts, setFilteredAccounts] = useState([]);
   const [showConfirmation, setShowConfirmation] = useState(false);
 
   useEffect(() => {
-    // Apply search and barangay filters (backend already filters for unlinked accounts)
-    // Additional frontend filtering as a safety net
-    const filtered = batelecAccounts.filter(account => {
-      // Double-check that account is not registered (safety net)
+    const normalizeValue = (value) =>
+      (value || '').toString().trim().toLowerCase().replace(/\s+/g, ' ');
+
+    const normalizePhone = (value) => {
+      const digits = (value || '').toString().replace(/\D/g, '');
+      if (!digits) return '';
+      if (digits.length === 11 && digits.startsWith('0')) return `63${digits.slice(1)}`;
+      if (digits.length === 10 && digits.startsWith('9')) return `63${digits}`;
+      return digits;
+    };
+
+    const builtUserFullName = [user?.firstName, user?.middleName, user?.lastName]
+      .filter(Boolean)
+      .join(' ')
+      .trim();
+
+    const userFullName = normalizeValue(user?.fullName || user?.name || builtUserFullName);
+
+    const userEmail = normalizeValue(user?.email);
+    const userPhone = normalizePhone(user?.phone);
+    const userBarangay = normalizeValue(user?.barangay);
+
+    const filtered = batelecAccounts.filter((account) => {
+      // Safety net: keep only unlinked accounts
       if (account.isRegistered || (account.registeredUserId && account.registeredUserId !== null)) {
         return false;
       }
-      
-      // Apply search filters
-      const matchesSearch = (
-        account.customerName?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        account.accountNumber?.includes(searchQuery) ||
-        account.meterNumber?.includes(searchQuery)
-      );
-      
-      // Apply barangay filter
-      const matchesBarangay = (
-        !selectedBarangay || 
-        (account.barangay && account.barangay.toLowerCase() === selectedBarangay.toLowerCase())
-      );
-      
-      return matchesSearch && matchesBarangay;
+
+      const accountName = normalizeValue(account.customerName);
+      const accountEmail = normalizeValue(account.email);
+      const accountPhone = normalizePhone(account.contactNumber);
+      const accountBarangay = normalizeValue(account.barangay);
+
+      const nameMatches = !!(userFullName && accountName && userFullName === accountName);
+      const emailMatches = !!(userEmail && accountEmail && userEmail === accountEmail);
+      const phoneMatches = !!(userPhone && accountPhone && userPhone === accountPhone);
+      const barangayMatches = !!(userBarangay && accountBarangay && userBarangay === accountBarangay);
+
+      // Strict match only: name + email + phone + barangay must all match exactly.
+      return nameMatches && emailMatches && phoneMatches && barangayMatches;
     });
-    
+
     setFilteredAccounts(filtered);
-  }, [searchQuery, selectedBarangay, batelecAccounts]);
+  }, [batelecAccounts, user]);
+
+  useEffect(() => {
+    if (!filteredAccounts.some((acc) => acc.accountNumber === selectedAccount)) {
+      setSelectedAccount('');
+    }
+  }, [filteredAccounts, selectedAccount]);
 
   const handleApproveClick = () => {
     if (!selectedAccount && user && !user.accountNumber) return;
@@ -1025,10 +1047,6 @@ const AccountLinkingModal = ({ 
 
   const handleCloseConfirmation = () => {
     setShowConfirmation(false);
-  };
-
-  const handleBarangayChange = (value) => {
-    setSelectedBarangay(value);
   };
 
   if (!show || !user) return null;
@@ -1120,27 +1138,6 @@ const AccountLinkingModal = ({ 
           {isNewConsumer && (
             <div>
               <h3 className="font-semibold text-gray-900 mb-2">🔍 Find Matching Customer Account</h3>
-              
-              {/* Search Box and Filter */}
-              <div className="mb-4 flex gap-4">
-                <div className="flex-1 relative">
-                  <FiSearch className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4" />
-                  <input
-                    type="text"
-                    placeholder="Search by name, account number, or meter number..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-                <FilterSelect
-                  value={selectedBarangay}
-                  onChange={handleBarangayChange}
-                  options={[{value: "", label: "All Barangays"}, ...barangayOptions]}
-                  placeholder="Filter by Barangay"
-                  className="min-w-[180px]"
-                />
-              </div>
 
               {/* Account Table */}
               <div className="border border-gray-300 rounded-lg">
@@ -1185,7 +1182,7 @@ const AccountLinkingModal = ({ 
                       ))
                     ) : (
                       <div className="px-4 py-8 text-center text-gray-500">
-                        {searchQuery || selectedBarangay ? 'No matching accounts found' : 'No available accounts to link'}
+                        No matching customer account found.
                       </div>
                     )}
                   </div>
@@ -2031,10 +2028,10 @@ const AccountLinkingConfirmation = ({ 
                           <p className="text-sm font-medium text-gray-500">Meter Number</p>
                           <p className="text-gray-900 font-mono">{state.batelecAccount.meterNumber}</p>
                         </div>
-                        <div className="space-y-1">
+                        {/* <div className="space-y-1">
                           <p className="text-sm font-medium text-gray-500">Address</p>
                           <p className="text-gray-900">{state.batelecAccount.address || "-"}</p>
-                        </div>
+                        </div> */}
                         <div className="space-y-1">
                           <p className="text-sm font-medium text-gray-500">Consumer Type</p>
                           <p className="text-gray-900">{state.batelecAccount.consumerType || "-"}</p>

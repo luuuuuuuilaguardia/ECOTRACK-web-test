@@ -204,6 +204,7 @@ const CustomerManagement = () => {
     "accountNumber",
     "meterNumber",
     "customerName",
+    "email",
     "barangay",
     "contactNumber",
     "consumerType",
@@ -211,6 +212,7 @@ const CustomerManagement = () => {
     "currentReading",
     "readingDate",
     "trackingPeriod",
+    "billingPeriod",
   ];
 
   const csvContent = headers.join(",") + "\n"; // Just headers for the template
@@ -314,29 +316,31 @@ const CustomerManagement = () => {
           <div 
             className="bg-white rounded-lg shadow border border-gray-200 flex-grow" 
             style={{ 
-              minWidth: "1075px", 
+              minWidth: "1230px", 
               maxWidth: "calc(100vw - 200px)", // Accounts for sidebar space
-              width: "max(1075px, 70vw)" // Grows with viewport when zoomed out
+              width: "max(1230px, 70vw)" // Grows with viewport when zoomed out
             }}
           >
             <div className={`overflow-auto ${filtered.length > 10 ? "max-h-[600px]" : ""}`}>
-              <table className="w-full text-sm table-auto" style={{ minWidth: "1070px" }}>
+              <table className="w-full text-sm table-auto" style={{ minWidth: "1220px" }}>
                 <colgroup>
-                  <col style={{ minWidth: "120px", width: "12%" }} />
-                  <col style={{ minWidth: "150px", width: "15%" }} />
-                  <col style={{ minWidth: "120px", width: "12%" }} />
-                  <col style={{ minWidth: "100px", width: "10%" }} />
-                  <col style={{ minWidth: "120px", width: "12%" }} />
-                  <col style={{ minWidth: "120px", width: "12%" }} />
-                  <col style={{ minWidth: "100px", width: "10%" }} />
-                  <col style={{ minWidth: "120px", width: "12%" }} />
-                  <col style={{ minWidth: "130px", width: "13%" }} />
-                  <col style={{ minWidth: "140px", width: "14%" }} />
+                  <col style={{ minWidth: "120px", width: "11%" }} />
+                  <col style={{ minWidth: "150px", width: "14%" }} />
+                  <col style={{ minWidth: "180px", width: "16%" }} />
+                  <col style={{ minWidth: "120px", width: "11%" }} />
+                  <col style={{ minWidth: "100px", width: "9%" }} />
+                  <col style={{ minWidth: "120px", width: "10%" }} />
+                  <col style={{ minWidth: "120px", width: "10%" }} />
+                  <col style={{ minWidth: "100px", width: "9%" }} />
+                  <col style={{ minWidth: "120px", width: "10%" }} />
+                  <col style={{ minWidth: "130px", width: "10%" }} />
+                  <col style={{ minWidth: "140px", width: "10%" }} />
                 </colgroup>
                 <thead className="bg-[#F5F5F5] border-b border-gray-200 sticky top-0 z-10">
                   <tr>
                     <th className="px-3 py-3 text-left font-bold text-gray-500 whitespace-nowrap">Account No.</th>
                     <th className="px-3 py-3 text-left font-bold text-gray-500 whitespace-nowrap">Customer Name</th>
+                    <th className="px-3 py-3 text-left font-bold text-gray-500 whitespace-nowrap">Email Address</th>
                     <th className="px-3 py-3 text-left font-bold text-gray-500 whitespace-nowrap">Barangay</th>
                     <th className="px-3 py-3 text-left font-bold text-gray-500 whitespace-nowrap">Meter No.</th>
                     <th className="px-3 py-3 text-left font-bold text-gray-500 whitespace-nowrap">Previous kWh</th>
@@ -356,6 +360,9 @@ const CustomerManagement = () => {
                         </td>
                         <td className="px-4 py-4 whitespace-nowrap">
                           {account.customerName || '-'}
+                        </td>
+                        <td className="px-4 py-4 whitespace-nowrap">
+                          {account.email || '-'}
                         </td>
                         <td className="px-4 py-4 whitespace-nowrap">{account.barangay || account.address || '-'}</td>
                         <td className="px-4 py-4 whitespace-nowrap">{account.meterNumber || '-'}</td>
@@ -387,7 +394,7 @@ const CustomerManagement = () => {
                     ))
                   ) : (
                     <tr>
-                      <td colSpan="10" className="px-6 py-12 text-center">
+                      <td colSpan="11" className="px-6 py-12 text-center">
                         {batelecAccounts.length === 0 ? (
                           <div className="flex flex-col items-center">
                             <FiFile className="h-12 w-12 text-gray-300 mb-4" />
@@ -512,23 +519,24 @@ const CustomerManagement = () => {
                   <p className="mb-2 font-semibold text-gray-700">Expected CSV format:</p>
                   <div className="space-y-1">
                     <p className="font-mono text-xs bg-white px-2 py-1 rounded border overflow-x-auto">
-                      accountNumber, customerName, barangay, contactNumber, meterNumber, previousReading, currentReading, totalkWh, readingDate, consumerType, trackingPeriod
+                      accountNumber, meterNumber, customerName, email, barangay, contactNumber, consumerType, previousReading, currentReading, readingDate, trackingPeriod, billingPeriod
                     </p>
                   </div>
                   <div className="mt-3 space-y-1">
                     <p className="font-medium">Required fields:</p>
                     <ul className="list-disc list-inside space-y-1 text-xs">
                       <li><strong>accountNumber:</strong> BATELEC account number (must be exactly 10 digits)</li>
+                      <li><strong>meterNumber:</strong> Electricity meter number</li>
                       <li><strong>customerName:</strong> Name of the customer</li>
+                      <li><strong>email:</strong> Customer email address</li>
                       <li><strong>barangay:</strong> Barangay location of the customer</li>
                       <li><strong>contactNumber:</strong> Customer's contact number</li>
-                      <li><strong>meterNumber:</strong> Electricity meter number</li>
                       <li><strong>previousReading:</strong> Previous meter reading</li>
                       <li><strong>currentReading:</strong> Current meter reading</li>
-                      <li><strong>totalkWh:</strong> Total kWh consumed</li>
                       <li><strong>readingDate:</strong> Date of reading (YYYY-MM-DD)</li>
                       <li><strong>consumerType:</strong> Type of consumer (e.g., Residential, Commercial)</li>
-                      <li><strong>trackingPeriod:</strong> Tracking period (e.g., "January 2025")</li>
+                      <li><strong>trackingPeriod:</strong> Tracking period (e.g., "2025-01")</li>
+                      <li><strong>billingPeriod:</strong> Billing period label (e.g., "January 2025")</li>
                     </ul>
                   </div>
                 </div>
@@ -596,7 +604,7 @@ const CustomerManagement = () => {
               <div className="mt-4 p-3 bg-yellow-50 border border-yellow-200 rounded-lg">
                 <p className="text-sm text-yellow-800">
                   <strong>Tip:</strong> Make sure your CSV file includes all required fields: 
-                  accountNumber (must be exactly 10 digits), barangay (or address), previousReading, currentReading, readingDate, trackingPeriod.
+                  accountNumber (must be exactly 10 digits), customerName, email, barangay, previousReading, currentReading, readingDate, trackingPeriod.
                   Barangay must be one of the valid Nasugbu barangays.
                 </p>
               </div>
