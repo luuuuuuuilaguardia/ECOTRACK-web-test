@@ -309,10 +309,102 @@ const Dashboard = () => {
   const fetchUsageData = async () => {
     try {
       const res = await axios.get(`${BASE_URL}/api/plugs/energy/monthly`);
-      const sorted = (res.data.usage || []).sort(
-        (a, b) => new Date(`${a.month} 1`) - new Date(`${b.month} 1`)
-      );
-      setUsageData(sorted);
+
+      // Build last 12 months array (oldest -> newest) ending with current month
+      const now = new Date();
+      const monthsCount = 12;
+      const lastMonths = [];
+      for (let i = monthsCount - 1; i >= 0; i--) {
+        const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+        lastMonths.push(d);
+      }
+
+      const formatKey = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+      const labelFor = (date) => date.toLocaleString(undefined, { month: "short" });
+
+      // Create lookup from API data by trying multiple month formats
+      const apiUsage = Array.isArray(res.data?.usage) ? res.data.usage : [];
+      const lookup = new Map();
+
+      const monthNameToIndex = (name) => {
+        try {
+          const parsed = new Date(`${name} 1`);
+          if (!isNaN(parsed)) return parsed.getMonth();
+        } catch (e) {
+          // ignore
+        }
+        const names = Array.from({ length: 12 }, (_, i) =>
+          new Date(2000, i, 1).toLocaleString(undefined, { month: "short" }).toLowerCase()
+        );
+        const idx = names.indexOf((name || "").toLowerCase().slice(0, 3));
+        return idx >= 0 ? idx : null;
+      };
+
+      apiUsage.forEach((item) => {
+        if (!item) return;
+        const raw = (item.month || "").toString().trim();
+        let key = null;
+
+        // YYYY-MM or YYYY-M
+        const ymMatch = raw.match(/^(\d{4})[-\/](\d{1,2})$/);
+        if (ymMatch) {
+          const y = Number(ymMatch[1]);
+          const m = Number(ymMatch[2]) - 1;
+          const d = new Date(y, m, 1);
+          key = formatKey(d);
+        }
+
+        // "Month YYYY" or "Mon YYYY"
+        if (!key) {
+          const parsed = new Date(`${raw} 1`);
+          if (!isNaN(parsed)) {
+            key = formatKey(parsed);
+          }
+        }
+
+        // Single month name - infer from recent months
+        if (!key) {
+          const idx = monthNameToIndex(raw);
+          if (idx !== null) {
+            // find matching recent month with same month index
+            const match = lastMonths.find((d) => d.getMonth() === idx);
+            if (match) key = formatKey(match);
+            else {
+              // fallback to current year
+              const d = new Date(now.getFullYear(), idx, 1);
+              key = formatKey(d);
+            }
+          }
+        }
+
+        // final fallback: try to parse any date-like string
+        if (!key) {
+          const parsed = Date.parse(raw);
+          if (!isNaN(parsed)) {
+            key = formatKey(new Date(parsed));
+          }
+        }
+
+        if (!key) return;
+
+        // Sum kWh if duplicate keys exist
+        const existing = lookup.get(key) || { kWh: 0 };
+        const value = Number(item.kWh ?? item.value ?? 0) || 0;
+        lookup.set(key, { kWh: existing.kWh + value });
+      });
+
+      // Build final usage array aligned to lastMonths (ensures current month present)
+      const final = lastMonths.map((d) => {
+        const key = formatKey(d);
+        const entry = lookup.get(key);
+        return {
+          month: labelFor(d),
+          year: d.getFullYear(),
+          kWh: entry ? entry.kWh : 0,
+        };
+      });
+
+      setUsageData(final);
     } catch (err) {
       console.error("Error fetching usage data:", err);
       setExportError("Failed to load energy usage data.");
